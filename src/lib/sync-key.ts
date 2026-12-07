@@ -1,5 +1,5 @@
 /** The scheduled jobs' key (`x-ops-sync-key`), shared by every route `pg_cron`
- *  kicks through Vault: `/api/procurement/sheet-sync` (0296) and
+ *  kicks through Vault: `/api/procurement/sheet-sync` (0296), `/api/accounting/liquidation-sheet` (0304) and
  *  `/api/accounting/ledger-sheet` (0302). One Worker secret,
  *  `OPS_SHEET_SYNC_KEY`, matching Vault's `ops_sheet_sync_key`. */
 
