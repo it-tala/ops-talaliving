@@ -147,3 +147,16 @@ export function writeBacks(tab: string, parsed: ParsedTab, synced: SyncedRow[]):
   }
   return out;
 }
+
+/** The writes whose row still holds the request that was read there, in a tab
+ *  whose two columns have not moved. The rest wait for the next run. */
+export function stillThere<W extends { a1: string }>(writes: W[], read: ParsedTab, now: ParsedTab | null): W[] {
+  if (!now || now.lineCol !== read.lineCol || now.trxCol !== read.trxCol) return [];
+  const key = (r: SheetPrRow | undefined) => r && JSON.stringify([r.line_id, r.date, r.description, r.amount]);
+  const before = new Map(read.rows.map((r) => [r.row_no, key(r)]));
+  const after = new Map(now.rows.map((r) => [r.row_no, key(r)]));
+  return writes.filter((w) => {
+    const row = Number(/\d+$/.exec(w.a1)?.[0]);
+    return before.get(row) !== undefined && before.get(row) === after.get(row);
+  });
+}

@@ -65,3 +65,58 @@ export async function writeCells(token: string, spreadsheetId: string, writes: C
     });
   return out.totalUpdatedCells ?? 0;
 }
+
+/* ── the LIQUIDATION REPORT tabs (0304, D462) ─────────────────────────────── */
+
+export interface LiquidationTabState { sheetId: number; rowCount: number; hash: string; usedRows: number }
+
+/** Where each tab is, the hash of what it holds (hidden O4), and how far down
+ *  its blocks reach. A missing tab is missing from the map, never made. */
+export async function liquidationState(token: string, spreadsheetId: string, tabs: string[]):
+  Promise<Map<string, LiquidationTabState>> {
+  const id = encodeURIComponent(spreadsheetId);
+  const meta = await call<{ sheets?: { properties: { sheetId: number; title: string; gridProperties: { rowCount: number } } }[] }>(
+    "titles", token, `${API}/${id}?fields=sheets.properties(sheetId,title,gridProperties.rowCount)`);
+  const found = tabs.flatMap((t) => (meta.sheets ?? []).map((s) => s.properties).filter((p) => p.title === t));
+  const out = new Map<string, LiquidationTabState>();
+  if (found.length === 0) return out;
+  const q = found.flatMap((p) => [`'${p.title}'!O4`, `'${p.title}'!A7:O`])
+    .map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
+  const got = await call<{ valueRanges: { values?: string[][] }[] }>("values", token, `${API}/${id}/values:batchGet?${q}`);
+  found.forEach((p, i) => out.set(p.title, {
+    sheetId: p.sheetId, rowCount: p.gridProperties.rowCount,
+    hash: got.valueRanges[2 * i].values?.[0]?.[0] ?? "",
+    usedRows: got.valueRanges[2 * i + 1].values?.length ?? 0,
+  }));
+  return out;
+}
+
+/** Every block, from row 7, in one all-or-nothing batch. Values and links only:
+ *  the tab's look is its own (conditional formats). Rows left from a longer
+ *  version are blanked. */
+export async function writeLiquidationTab(
+  token: string, spreadsheetId: string, at: LiquidationTabState, rows: { values: unknown[] }[],
+): Promise<void> {
+  const blank = { values: Array.from({ length: 15 }, () => ({})) };
+  const all = [...rows, ...Array.from({ length: Math.max(0, at.usedRows - rows.length) }, () => blank)];
+  const grow = 6 + all.length - at.rowCount;
+  await call("write", token, `${API}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ requests: [
+      ...(grow > 0 ? [{ appendDimension: { sheetId: at.sheetId, dimension: "ROWS", length: grow + 200 } }] : []),
+      { updateCells: { start: { sheetId: at.sheetId, rowIndex: 6, columnIndex: 0 }, rows: all,
+                       fields: "userEnteredValue,textFormatRuns,userEnteredFormat.textFormat.link" } },
+      { autoResizeDimensions: { dimensions: { sheetId: at.sheetId, dimension: "ROWS", startIndex: 6, endIndex: 6 + all.length } } },
+    ] }),
+  });
+}
+
+export async function stampLiquidationTab(
+  token: string, spreadsheetId: string, tab: string, header: (string | number)[][], hash: string,
+): Promise<void> {
+  await call("stamp", token, `${API}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ valueInputOption: "RAW", data: [
+      { range: `'${tab}'!A3:H4`, values: header }, { range: `'${tab}'!O4`, values: [[hash]] }] }),
+  });
+}

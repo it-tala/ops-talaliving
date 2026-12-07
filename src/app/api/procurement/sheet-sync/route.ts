@@ -4,7 +4,7 @@ import { supabaseServer, supabaseAdmin } from "@/lib/supabase/server";
 import { sheetsToken, tabTitles, tabValues, writeCells, SheetsError } from "@/lib/sheets";
 import { serviceAccountEmail } from "@/lib/drive";
 import { checkSyncKey } from "@/lib/sync-key";
-import { pickTabs, parseTab, writeBacks, type SyncedRow } from "@/services/procurement/sheet-sync";
+import { pickTabs, parseTab, writeBacks, stillThere, type SyncedRow } from "@/services/procurement/sheet-sync";
 import type { SheetSyncResult, SheetSyncTab } from "@/services/procurement/contracts";
 
 /** `POST /api/procurement/sheet-sync` — the PR recap sheet into the PR module (D454).
@@ -20,7 +20,7 @@ import type { SheetSyncResult, SheetSyncTab } from "@/services/procurement/contr
  *
  *  ## Two callers
  *
- *  * **The daily job.** `pg_cron` → `ops_procure.kick_sheet_sync()` → this, with
+ *  * **The job, every 15 minutes 08:00–17:00 WIB (0304, D462).** `pg_cron` → `ops_procure.kick_sheet_sync()` → this, with
  *    `x-ops-sync-key`. A scheduled import is the one place `supabaseAdmin()` is
  *    meant for (ADR-002); the seam then writes as the person named in
  *    `ops_procure.sheet_sync_settings.actor_id`, never as nobody.
@@ -117,7 +117,14 @@ export async function POST(request: Request): Promise<Response> {
 
     let written = 0;
     try {
-      written = await writeCells(token, setting.spreadsheet_id, writeBacks(tab, parsed, res.data.rows));
+      /* The office types in this tab while the job runs (D462). A row inserted
+         since the read would put a LINE ID beside the wrong request, so look
+         again and write only where the same request still stands. */
+      const writes = writeBacks(tab, parsed, res.data.rows);
+      if (writes.length > 0) {
+        const now = parseTab(await tabValues(token, setting.spreadsheet_id, tab));
+        written = await writeCells(token, setting.spreadsheet_id, stillThere(writes, parsed, now));
+      }
     } catch (e) {
       /* The database has the lines; the next run finds them by fingerprint and
          writes again. Said, not thrown away. */
